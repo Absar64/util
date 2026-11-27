@@ -957,6 +957,14 @@
             <label class="chk"><input type="checkbox" id="cbSoundHere">
               Play sounds in this browser</label>
           </div>
+          <div class="barrow">
+            <span class="sect" style="min-width:74px">Text arrives</span>
+            <select id="animStyle" class="grow" aria-label="How text arrives">
+              <option value="1">sliding in from the right</option>
+              <option value="0">typed one character at a time</option>
+            </select>
+            <button id="btnAnimSend" class="tiny">Send to him</button>
+          </div>
           <p class="note">
             Plays the samples that were sent to him - mono, 22050Hz, 8-bit -
             rather than the file they came from, so you hear what the slot
@@ -1235,9 +1243,23 @@
 
   var COLS = 16;
   var SPEED_BY_DREAD = [95, 62, 45, 32];
+  /* Faster per step than typing, because a scroll moves seventeen times
+     for a line however short it is. Same numbers as the firmware. */
+  var SCROLL_BY_DREAD = [55, 42, 34, 26];
   var NAG_AFTER_MS = 8000;
 
   function pad(s) { return ((s || "") + "                ").slice(0, COLS); }
+
+  /* One row of text pushed right by `offset` columns, clipped to the glass. */
+  function shift(text, offset) {
+    var row = "                ".split("");
+    text = String(text || "");
+    for (var i = 0; i < text.length && i < COLS; i++) {
+      var col = offset + i;
+      if (col >= 0 && col < COLS) row[col] = text[i];
+    }
+    return row.join("");
+  }
 
   function Sim(opts) {
     this.onDraw = opts.onDraw || function () {};
@@ -1260,6 +1282,10 @@
     this.resumeAt = -1;
 
     this.state = "idle";
+    /* "type" or "scroll" - the same setting the device keeps, so what you
+       see here is what it will do. */
+    this.anim = "scroll";
+    this.scrollAt = 0;
     this.charPos = 0;
     this.tMark = 0;
     this.flashLeft = 0;
@@ -1592,7 +1618,9 @@
       return;
     }
 
-    var base = st.speed ? st.speed : SPEED_BY_DREAD[Math.min(3, st.d || 0)];
+    var mood = Math.min(3, st.d || 0);
+    var base = st.speed ? st.speed
+      : (this.anim === "scroll" ? SCROLL_BY_DREAD[mood] : SPEED_BY_DREAD[mood]);
 
     switch (this.state) {
       case "enter":
@@ -1602,6 +1630,10 @@
           this.flashLit = true;
           this.tMark = now;
           this.state = "flash";
+        } else if (this.anim === "scroll") {
+          this.scrollAt = COLS;          /* just off the right-hand edge */
+          this.state = "scroll";
+          this.tMark = now;
         } else {
           this.charPos = 0;
           this.clearRow(0);
@@ -1618,12 +1650,43 @@
           this.tMark = now;
           if (--this.flashLeft <= 0) {
             this.setLit(true);
-            this.charPos = 0;
-            this.clearRow(0);
-            this.state = "typeTop";
+            if (this.anim === "scroll") {
+              this.scrollAt = COLS;
+              this.state = "scroll";
+            } else {
+              this.charPos = 0;
+              this.clearRow(0);
+              this.state = "typeTop";
+            }
           }
         }
         break;
+
+      case "scroll": {
+        if (now - this.tMark < base) break;
+        this.tMark = now;
+
+        /* One character crosses the right edge per frame, so blipping on
+           that gives one blip per character rather than seventeen. */
+        var entering = COLS - 1 - this.scrollAt;
+        if (entering >= 0 && entering < COLS && this.onBlip) {
+          var ch = (st.t || "")[entering] || (st.b || "")[entering];
+          if (ch && ch !== " ") this.onBlip(st.d || 0);
+        }
+
+        /* Both rows move together - the screen is one thing to look at.
+           A question keeps its buttons back until the text has landed. */
+        var bot = st.oa ? "" : (st.b || "");
+        this.rows[0] = shift(st.t || "", this.scrollAt);
+        this.rows[1] = shift(bot, this.scrollAt);
+        this.draw();
+
+        if (this.scrollAt > 0) { this.scrollAt--; break; }
+
+        if (st.oa) this.showChoice(st);
+        else this.enterHold();
+        break;
+      }
 
       case "typeTop":
         if (now - this.tMark >= base) {
@@ -2160,6 +2223,10 @@
     $("dreadName").textContent = DREAD_NAMES[dr];
     for (var i = 0; i < 3; i++) pips[i].className = "pip" + (i < dr ? " on-" + dr : "");
     var v = Math.max(0, Math.min(100, d.vol | 0));
+    if (d.anim != null && $("animStyle")) {
+      $("animStyle").value = String(d.anim);
+      sim.anim = d.anim === 1 ? "scroll" : "type";
+    }
     $("volText").textContent = (d.mute ? "muted" : v + "%");
     $("volBar").style.width = (d.mute ? 0 : v) + "%";
     if (!volDragging) {
@@ -3237,6 +3304,27 @@
   $("simPower").addEventListener("change", function () {
     sim.setPower($("simPower").checked, !!relayCfg.realOff);
   });
+  /*
+   * Try it here first, then send it.
+   *
+   * Changing it in the simulator costs nothing and shows you exactly what
+   * it will look like; sending it is a separate press, because he is on
+   * somebody else's desk and a surprise change of behaviour there is not
+   * the same as one here.
+   */
+  $("animStyle").addEventListener("change", function () {
+    sim.anim = $("animStyle").value === "1" ? "scroll" : "type";
+    simLog("simulator now " +
+           (sim.anim === "scroll" ? "slides text in" : "types text"));
+  });
+
+  $("btnAnimSend").addEventListener("click", function () {
+    var v = parseInt($("animStyle").value, 10);
+    if (pub(T.cmd, { op: "anim", style: v })) {
+      toast(v === 1 ? "He will slide text in" : "He will type text");
+    }
+  });
+
   $("cbSoundHere").addEventListener("change", function () {
     soundHere = $("cbSoundHere").checked;
     try { localStorage.setItem("floweuy.soundhere", soundHere ? "1" : "0"); }
@@ -5087,6 +5175,9 @@
         selId = lib.defaultId || lib.scripts[0].id;
         saveLocal();
         renderAll();
+        // The simulator's list of scripts is built from the library, and
+        // the library arrives after the page does - so it has to be told.
+        simScripts();
       }
     }
   });
