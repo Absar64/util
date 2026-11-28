@@ -454,6 +454,8 @@
         <div class="stat"><span class="k">Dread</span><span class="v" id="dreadName">--</span><span class="dread" id="dreadPips"></span></div>
         <div class="stat"><span class="k">Volume</span><span class="v" id="volText">--</span><span class="bar"><i id="volBar"></i></span></div>
         <div class="stat"><span class="k">Power</span><span class="v" id="pwText">--</span></div>
+        <div class="stat"><span class="k">Music</span><span class="v" id="trkText">--</span></div>
+        <div class="stat"><span class="k">Text</span><span class="v" id="animText">--</span></div>
         <div class="stat"><span class="k">Playing</span><span class="v" id="scrText">--</span></div>
         <div class="stat"><span class="k">Step</span><span class="v" id="stepText">--</span></div>
         <div class="stat"><span class="k">Uptime</span><span class="v" id="upText">--</span></div>
@@ -2253,11 +2255,31 @@
     $("dreadName").textContent = DREAD_NAMES[dr];
     for (var i = 0; i < 3; i++) pips[i].className = "pip" + (i < dr ? " on-" + dr : "");
     var v = Math.max(0, Math.min(100, d.vol | 0));
-    if (d.trk != null && $("musicTrack")) $("musicTrack").value = String(d.trk);
-    if (d.anim != null && $("animStyle")) {
-      $("animStyle").value = String(d.anim);
-      sim.anim = d.anim === 1 ? "scroll" : "type";
+    /*
+     * What he is actually doing, which is not always what he was asked to
+     * do: a command can be sent to a device that is asleep, offline, or
+     * running firmware that does not know the command yet. Showing the
+     * request back as though it were the state is how you end up certain
+     * a thing worked when it did not.
+     */
+    deviceTrack = (d.trk == null) ? null : (d.trk | 0);
+    deviceAnim = (d.anim == null) ? null : (d.anim | 0);
+    deviceTracks = (d.trks == null) ? null : (d.trks | 0);
+
+    $("trkText").textContent = deviceTrack == null ? "--"
+      : ((TRACK_NAMES[deviceTrack] || ("track " + (deviceTrack + 1))) +
+         (deviceTracks ? "  (" + (deviceTrack + 1) + " of " + deviceTracks + ")" : ""));
+    $("animText").textContent = deviceAnim == null ? "--"
+      : (deviceAnim === 1 ? "slides in" : "typed");
+
+    if (deviceTrack != null && $("musicTrack")) {
+      $("musicTrack").value = String(deviceTrack);
     }
+    if (deviceAnim != null && $("animStyle")) {
+      $("animStyle").value = String(deviceAnim);
+      sim.anim = deviceAnim === 1 ? "scroll" : "type";
+    }
+    showCharacter();
     $("volText").textContent = (d.mute ? "muted" : v + "%");
     $("volBar").style.width = (d.mute ? 0 : v) + "%";
     if (!volDragging) {
@@ -3574,6 +3596,10 @@
    * separately is how you end up with a skeleton speaking over a flower's
    * music, which is nobody's intention.
    */
+  /* What the device last said it was doing, or null if it has not said. */
+  var deviceTrack = null, deviceAnim = null, deviceTracks = null;
+  var TRACK_NAMES = ["Flowey's theme", "Sans's theme"];
+
   var CHARACTERS = {
     flowey: { label: "Flowey", track: 0, anim: 0,
               note: "types one character at a time" },
@@ -3586,7 +3612,28 @@
     $("charFlowey").classList.toggle("on", who === "flowey");
     $("charSans").classList.toggle("on", who === "sans");
     var c = CHARACTERS[who] || CHARACTERS.flowey;
-    $("charNote").textContent = c.label + " \u00b7 " + c.note;
+
+    /*
+     * Three states worth telling apart: he agrees, he disagrees, and he
+     * has not said. The last one is not a fault - older firmware does not
+     * report any of this - so it reads differently from a mismatch.
+     */
+    var note = c.label;
+    if (deviceTrack == null && deviceAnim == null) {
+      note += " \u00b7 " + c.note + " \u00b7 he has not confirmed";
+      $("charNote").style.color = "var(--ink-dim)";
+    } else if ((deviceTrack != null && deviceTrack !== c.track) ||
+               (deviceAnim != null && deviceAnim !== c.anim)) {
+      note += " \u00b7 but he is on " +
+        (TRACK_NAMES[deviceTrack] || "another track") + ", " +
+        (deviceAnim === 1 ? "sliding" : "typing") +
+        " \u2014 press again";
+      $("charNote").style.color = "var(--warn)";
+    } else {
+      note += " \u00b7 " + c.note;
+      $("charNote").style.color = "var(--lcd-on)";
+    }
+    $("charNote").textContent = note;
     if ($("animStyle")) {
       $("animStyle").value = String(c.anim);
       if (typeof sim !== "undefined") {
