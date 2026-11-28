@@ -428,6 +428,23 @@
 
   <!-- ------------------------------------------------------ monitor -->
   <section id="paneMonitor" role="tabpanel">
+    <div class="card" style="margin-bottom:16px">
+      <div class="barrow">
+        <span class="sect grow">Who is in there</span>
+        <span class="tiny" id="charNote"></span>
+      </div>
+      <div class="pick" style="margin-top:10px">
+        <button id="charFlowey">Flowey</button>
+        <button id="charSans">Sans</button>
+      </div>
+      <p class="note">
+        Changes three things at once: the voice the dialogue is written in,
+        the music, and the way text arrives on screen. The voice takes
+        effect on the next script he writes; the music and the animation
+        change on him straight away.
+      </p>
+    </div>
+
     <div class="bezel">
       <div class="screen offline" id="screen">
         <div class="row" id="row0"></div>
@@ -956,6 +973,14 @@
           <div class="barrow">
             <label class="chk"><input type="checkbox" id="cbSoundHere">
               Play sounds in this browser</label>
+          </div>
+          <div class="barrow">
+            <span class="sect" style="min-width:74px">Music</span>
+            <select id="musicTrack" class="grow" aria-label="Background music">
+              <option value="0">Flowey's theme</option>
+              <option value="1">Sans's theme</option>
+            </select>
+            <button id="btnMusicSend" class="tiny">Send to him</button>
           </div>
           <div class="barrow">
             <span class="sect" style="min-width:74px">Text arrives</span>
@@ -2131,15 +2156,20 @@
     ]};
   }
 
+  /*
+   * What he says when the switch is flicked.
+   *
+   * The local build has the "in the wires now" joke, which is borrowed.
+   * This is the same shape - he is not really off, and he is smug about
+   * it - in words of our own.
+   */
   function factoryHaunt() {
-    return { id: "factory-haunt", name: "Power-off BOO", loop: false, steps: [
-      step("You CANNOT", "turn me off.", 3, 1700),
-      step("I am in the", "wires now.", 3, 1700),
-      step("That switch is", "for YOUR comfort", 3, 1300),
-      step("Not mine.", "", 3, 1800),
-      step("Go on.", "Try it again.", 2, 1900),
-      step("...", "", 0, 1300),
-      step("Golly!", "Where were we?", 0, 2000)
+    return { id: "factory-haunt", name: "Power-off", loop: false, steps: [
+      step("Oh, that switch?", "", 2, 1600),
+      step("It is more of a", "suggestion.", 2, 1700),
+      step("I was not using", "it anyway.", 1, 1600),
+      step("...", "", 0, 1200),
+      step("Where were we?", "", 0, 2000)
     ]};
   }
 
@@ -2223,6 +2253,7 @@
     $("dreadName").textContent = DREAD_NAMES[dr];
     for (var i = 0; i < 3; i++) pips[i].className = "pip" + (i < dr ? " on-" + dr : "");
     var v = Math.max(0, Math.min(100, d.vol | 0));
+    if (d.trk != null && $("musicTrack")) $("musicTrack").value = String(d.trk);
     if (d.anim != null && $("animStyle")) {
       $("animStyle").value = String(d.anim);
       sim.anim = d.anim === 1 ? "scroll" : "type";
@@ -3312,6 +3343,13 @@
    * somebody else's desk and a surprise change of behaviour there is not
    * the same as one here.
    */
+  $("btnMusicSend").addEventListener("click", function () {
+    var v = parseInt($("musicTrack").value, 10);
+    if (pub(T.cmd, { op: "music", track: v })) {
+      toast("Music changed");
+    }
+  });
+
   $("animStyle").addEventListener("change", function () {
     sim.anim = $("animStyle").value === "1" ? "scroll" : "type";
     simLog("simulator now " +
@@ -3527,6 +3565,49 @@
     pub(T.cmd, { op: "forget", all: true });
     toast("Forgotten");
   });
+
+  /* ------------------------------------------------- who is in there ----
+   *
+   * A character is three settings that have to move together: the voice
+   * (the relay's, used for the next script it writes), the music and the
+   * text animation (both the device's, applied at once). Setting them
+   * separately is how you end up with a skeleton speaking over a flower's
+   * music, which is nobody's intention.
+   */
+  var CHARACTERS = {
+    flowey: { label: "Flowey", track: 0, anim: 0,
+              note: "types one character at a time" },
+    sans:   { label: "Sans",   track: 1, anim: 1,
+              note: "slides text in from the right" }
+  };
+
+  function showCharacter() {
+    var who = relayCfg.character || "flowey";
+    $("charFlowey").classList.toggle("on", who === "flowey");
+    $("charSans").classList.toggle("on", who === "sans");
+    var c = CHARACTERS[who] || CHARACTERS.flowey;
+    $("charNote").textContent = c.label + " \u00b7 " + c.note;
+    if ($("animStyle")) {
+      $("animStyle").value = String(c.anim);
+      if (typeof sim !== "undefined") {
+        sim.anim = c.anim === 1 ? "scroll" : "type";
+      }
+    }
+  }
+
+  function setCharacter(who) {
+    var c = CHARACTERS[who];
+    if (!c) return;
+    relayCfg.character = who;
+    pushConfig();                       /* the voice, for the next script */
+    pub(T.cmd, { op: "music", track: c.track });
+    pub(T.cmd, { op: "anim", style: c.anim });
+    showCharacter();
+    toast(c.label + " it is");
+  }
+
+  $("charFlowey").addEventListener("click", function () { setCharacter("flowey"); });
+  $("charSans").addEventListener("click", function () { setCharacter("sans"); });
 
   /* ---- what he says on waking ----
    *
@@ -4394,6 +4475,7 @@
     provider: "gemini", model: "", temperature: 1.0, regenerateOnRest: true,
     parameters: [], topics: [],
     careEnabled: true, scaryEnabled: true, interview: true, curriculum: [],
+    character: "flowey",
     aheadCount: 3,
     discordOnWake: false, wakeMessage: "He was woken up!",
     minRegenMinutes: 3, rules: []
@@ -4750,6 +4832,7 @@
     $("wakeMessage").value = relayCfg.wakeMessage || "He was woken up!";
     $("cbScary").checked = relayCfg.scaryEnabled !== false;
     $("cbInterview").checked = relayCfg.interview !== false;
+    showCharacter();
     if (relayCfg.testMode != null && relayCfg.testMode !== testMode) {
       testMode = !!relayCfg.testMode;
       showTestMode();
