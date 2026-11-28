@@ -1115,21 +1115,25 @@
     <div class="card" style="margin-top:16px">
       <span class="sect">Pace</span>
       <div class="barrow">
-        <span class="sect" style="min-width:74px">Typing</span>
-        <input type="range" id="paceType" min="30" max="200" step="10" value="100"
-               aria-label="Typing speed">
+        <span class="sect" style="min-width:74px" id="paceTypeLbl">Typing</span>
+        <input type="range" id="paceType" min="30" max="300" step="10" value="100"
+               aria-label="Text speed">
         <span class="v" id="paceTypeVal" style="min-width:56px; text-align:right">--</span>
       </div>
       <div class="barrow">
         <span class="sect" style="min-width:74px">Pause</span>
-        <input type="range" id="paceHold" min="30" max="200" step="10" value="100"
+        <input type="range" id="paceHold" min="30" max="300" step="10" value="100"
                aria-label="Pause between screens">
         <span class="v" id="paceHoldVal" style="min-width:56px; text-align:right">--</span>
       </div>
       <p class="note">
-        Typing is how fast letters appear; pause is how long a screen stays up
-        before the next one. Both are multipliers, so the menacing lines stay
-        quicker than the friendly ones whatever you pick.
+        The first is how fast the text arrives; pause is how long the screen
+        then stays up before the next one. Both are multipliers, so the
+        menacing lines stay quicker than the friendly ones whatever you pick.
+        When text slides in it is only readable once it lands, so pause is
+        the one that decides how long you get to read it - Sans starts at a
+        longer pause than Flowey for that reason. Each character keeps its
+        own pair.
       </p>
       <div class="barrow"><button id="btnPaceReset" class="tiny">Reset to normal</button></div>
     </div>
@@ -3094,15 +3098,32 @@
     return (v < 100 ? "faster" : "slower") + " " + (v / 100).toFixed(1) + "x";
   }
   function showPace() {
+    /*
+     * One control, two animations. Calling it "Typing" while the text is
+     * sliding in makes it look like the wrong knob, and she goes looking
+     * for a second one that does not exist.
+     */
+    if ($("paceTypeLbl")) {
+      $("paceTypeLbl").textContent =
+        (typeof deviceAnim !== "undefined" && deviceAnim === 1)
+          ? "Sliding" : "Typing";
+    }
     $("paceTypeVal").textContent = paceLabel(parseInt($("paceType").value, 10));
     $("paceHoldVal").textContent = paceLabel(parseInt($("paceHold").value, 10));
   }
   function pushPace() {
     clearTimeout(paceSend);
+    /* Remembered against the character it was chosen for, not globally. */
+    if (!relayCfg.pace) relayCfg.pace = {};
+    relayCfg.pace[relayCfg.character || "flowey"] = {
+      t: parseInt($("paceType").value, 10),
+      h: parseInt($("paceHold").value, 10)
+    };
     paceSend = setTimeout(function () {
       pub(T.cmd, { op: "pace",
                    type: parseInt($("paceType").value, 10) / 100,
                    hold: parseInt($("paceHold").value, 10) / 100 });
+      pushConfig();
     }, 140);
   }
   [["paceType"], ["paceHold"]].forEach(function (pair) {
@@ -3601,11 +3622,38 @@
   var TRACK_NAMES = ["Flowey's theme", "Sans's theme"];
 
   var CHARACTERS = {
-    flowey: { label: "Flowey", track: 0, anim: 0,
+    /*
+     * pace is the slide/type speed, hold the pause that follows. Sliding
+     * is not too quick in itself - it is that a typed screen is readable
+     * for the whole three seconds it takes to arrive, while a slid one is
+     * only readable once it has landed, which is under a second in. The
+     * reading time has to come back as pause, not as a slower slide.
+     *
+     *   typed    3.0s arriving (readable) + 1.5s  = 4.5s to read
+     *   sliding  0.9s arriving (a blur)   + 1.5s  = 1.5s to read
+     *
+     * 2.4x puts the pause at 3.6s, so a slid screen is readable for about
+     * as long as a typed one.
+     */
+    flowey: { label: "Flowey", track: 0, anim: 0, pace: 100, hold: 100,
               note: "types one character at a time" },
-    sans:   { label: "Sans",   track: 1, anim: 1,
+    sans:   { label: "Sans",   track: 1, anim: 1, pace: 100, hold: 240,
               note: "slides text in from the right" }
   };
+
+  /*
+   * What this character should be running at: what she last set for it,
+   * else its own starting point. An older config stored a bare number for
+   * the speed alone, so that shape still has to read back.
+   */
+  function paceFor(who) {
+    var c = CHARACTERS[who] || CHARACTERS.flowey;
+    var saved = (relayCfg.pace || {})[who];
+    if (typeof saved === "number") saved = { t: saved };
+    saved = saved || {};
+    return { t: saved.t == null ? c.pace : saved.t,
+             h: saved.h == null ? c.hold : saved.h };
+  }
 
   function showCharacter() {
     var who = relayCfg.character || "flowey";
@@ -3624,17 +3672,34 @@
       $("charNote").style.color = "var(--ink-dim)";
     } else if ((deviceTrack != null && deviceTrack !== c.track) ||
                (deviceAnim != null && deviceAnim !== c.anim)) {
-      note += " \u00b7 but he is on " +
-        (TRACK_NAMES[deviceTrack] || "another track") + ", " +
-        (deviceAnim === 1 ? "sliding" : "typing") +
-        " \u2014 press again";
+      /*
+       * Name only what actually disagrees. Reciting every setting back,
+       * the matching ones included, reads as though more is wrong than is
+       * wrong, and buries the one thing worth pressing a button over.
+       */
+      var off = [];
+      if (deviceTrack != null && deviceTrack !== c.track) {
+        off.push("the music is " +
+                 (TRACK_NAMES[deviceTrack] || "another track"));
+      }
+      if (deviceAnim != null && deviceAnim !== c.anim) {
+        off.push("text " + (deviceAnim === 1 ? "slides in" : "is typed"));
+      }
+      note += " \u00b7 but " + off.join(" and ") + " \u2014 press again";
       $("charNote").style.color = "var(--warn)";
     } else {
       note += " \u00b7 " + c.note;
       $("charNote").style.color = "var(--lcd-on)";
     }
     $("charNote").textContent = note;
-    if ($("animStyle")) {
+
+    /*
+     * Fill the animation box from the character only while he has not
+     * said what he is doing. Once he has, his answer owns that box -
+     * writing the character's value over it makes the page agree with
+     * itself and hides the very mismatch the note above just reported.
+     */
+    if ($("animStyle") && deviceAnim == null) {
       $("animStyle").value = String(c.anim);
       if (typeof sim !== "undefined") {
         sim.anim = c.anim === 1 ? "scroll" : "type";
@@ -3646,9 +3711,22 @@
     var c = CHARACTERS[who];
     if (!c) return;
     relayCfg.character = who;
+
+    /*
+     * Carry the pace across with the character. Sliding puts a whole
+     * two-line screen up in roughly the time typing takes over one line,
+     * so a single shared speed leaves one of them wrong - and whichever
+     * she tuned last would quietly follow her into the other character.
+     */
+    var saved = paceFor(who);
+    $("paceType").value = String(saved.t);
+    $("paceHold").value = String(saved.h);
+    showPace();
+
     pushConfig();                       /* the voice, for the next script */
     pub(T.cmd, { op: "music", track: c.track });
     pub(T.cmd, { op: "anim", style: c.anim });
+    pub(T.cmd, { op: "pace", type: saved.t / 100, hold: saved.h / 100 });
     showCharacter();
     toast(c.label + " it is");
   }
@@ -4522,7 +4600,7 @@
     provider: "gemini", model: "", temperature: 1.0, regenerateOnRest: true,
     parameters: [], topics: [],
     careEnabled: true, scaryEnabled: true, interview: true, curriculum: [],
-    character: "flowey",
+    character: "flowey", pace: {},
     aheadCount: 3,
     discordOnWake: false, wakeMessage: "He was woken up!",
     minRegenMinutes: 3, rules: []
